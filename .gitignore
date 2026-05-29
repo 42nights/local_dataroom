@@ -16,3 +16,5 @@ dist
 
 # Local SQLite + uploaded blobs
 data/
+data_backup_*/
+.env.cloud.local

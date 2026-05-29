@@ -13,6 +13,7 @@ Local-only by design. No cloud DB, no Convex, no Vercel. One `npm run dev` and t
 - **Citation validator** — every quote the model returns must appear verbatim in the chunk it cites. Invalid citations get dropped on the floor. If a fact-asserting answer ends up with zero valid citations after a stricter retry, we override to *"I couldn't ground that in the data room."*
 - **Answerability gate** in front of the LLM — if top retrieval score is below threshold, return a canned "I don't have that" with **zero tokens spent**.
 - **Secret scrubber** server-side: Anthropic / OpenAI / GitHub / AWS / Stripe / Slack / PEM / JWT patterns redacted before anything hits an embedding or generation API.
+- **Compliance checks** — every doc is auto-classified for PHI / PII / PCI / financial / legal-confidential data via a regex pass (checksum-validated) plus a cached Claude Haiku semantic pass. `npm run compliance:audit` writes a full report. See [Compliance checks](#compliance-checks).
 - **Parsers:** PDF (`pdfjs-dist`), DOCX (`mammoth`), XLSX (`xlsx`), CSV (`papaparse`), JSON, MD, TXT.
 
 ## Stack
@@ -21,7 +22,7 @@ Local-only by design. No cloud DB, no Convex, no Vercel. One `npm run dev` and t
 - shadcn-style primitives (button, dialog, dropdown, badge, input, textarea), `sonner` for toasts, `lucide-react` for icons
 - `better-sqlite3` for the DB (a single file at `./data/dataroom.db`)
 - `@anthropic-ai/sdk` for generation, raw `fetch` for OpenAI embeddings
-- `vitest` for tests (20 unit tests covering chunker, scrubber, citations, parsers, vector math)
+- `vitest` for tests (30 unit tests covering chunker, scrubber, citations, parsers, vector math, compliance detectors)
 - Inter (body) + Crimson Pro (display) + JetBrains Mono (code)
 
 ## Start
@@ -36,10 +37,13 @@ npm run dev                              # next dev on :3000
 The schema migrates itself on the first API request. To wipe everything: `rm -rf data/`.
 
 ```bash
-npm test                                 # 20 vitest cases
+npm test                                 # 30 vitest cases
 npm run typecheck                        # tsc --noEmit
 npm run build                            # Turbopack production build
 npm run reingest:stale                   # re-embed any docs whose prompt_version is out of date
+npm run compliance:audit                 # full corpus compliance report → data/
+npm run ingest:fixtures                  # ingest test_fixtures/ (used by local-mode setup)
+npm run smoke                            # run the 8-query smoke test, write a JSON artifact
 ```
 
 ## Architecture
@@ -82,9 +86,16 @@ lib/
 ├─ parsers/             pdf · docx · xlsx · csv · json · plain · markdown
 ├─ chunker.ts           markdown-aware splitter (tables stay whole, soft overlap)
 ├─ scrubber.ts          secret patterns → [REDACTED:<kind>]
+├─ compliance/          regex + LLM sensitive-data detection (PHI/PII/PCI/financial/legal)
+│  ├─ regex.ts          deterministic detectors (Luhn/ABA/IBAN checksums, context gating)
+│  ├─ llm.ts            Claude Haiku semantic pass, cached by content hash + prompt version
+│  ├─ types.ts          Finding / ComplianceLabel / Severity
+│  └─ index.ts          orchestration · document_compliance writes · summary · rescan
 ├─ citations.ts         zod schema + Anthropic tool spec + validateCitations()
 ├─ prompts.ts           versioned system prompt + stricter-retry nudge
-├─ embeddings.ts        OpenAI batch embed + normalize()
+├─ embeddings.ts        OpenAI (cloud) or local (Ollama/LM Studio) batch embed + normalize()
+├─ llm.ts               callLLM dispatcher — Anthropic (cloud) or local OpenAI-compat
+├─ local-mode.ts        LOCAL_MODE fetch guard (blocks non-localhost) + key-conflict refusal
 ├─ vector.ts            in-memory index · insert/delete · searchByVector · getChunkWithContext
 ├─ ingest.ts            parse → scrub → chunk → embed → store (transactional)
 ├─ search.ts            retrieve → gate → tool-use → validate → retry
@@ -102,16 +113,36 @@ app/
    ├─ upload/                              POST multipart
    ├─ sources/[id]/chunks/[idx]/           citation preview
    ├─ chat/threads/[id]/messages/          message list
-   └─ chat/                                send + answer
+   ├─ chat/                                send + answer
+   └─ admin/compliance/
+      ├─ summary/                          GET  corpus-wide stats
+      ├─ document/[id]/                    GET  full findings for one doc
+      ├─ rescan/[id]/                      POST force re-run one doc
+      └─ rescan-all/                       POST full-corpus rescan → job id
 ```
 
 ## Env
 
 | Variable | Purpose |
 |---|---|
-| `OPENAI_API_KEY` | Embeddings via `text-embedding-3-small` |
-| `ANTHROPIC_API_KEY` | Generation via Claude Opus 4.7 with tool-use |
+| `OPENAI_API_KEY` | Embeddings via `text-embedding-3-small` (cloud mode) |
+| `ANTHROPIC_API_KEY` | Generation via Claude Opus 4.7; compliance semantic pass via Claude Haiku 4.5. Unset = compliance runs regex-only. |
 | `APP_PASSCODE` | Optional. If set, the whole app gates behind a single-field passcode at `/unlock`. Unset = bypass. |
+| `LOCAL_MODE` | `true` = fully local, zero cloud touch (see below). Refuses to start if a cloud key is also set. |
+| `LOCAL_LLM_URL` / `LOCAL_LLM_MODEL` | LM Studio OpenAI-compat endpoint + model id for generation. |
+| `LOCAL_EMBED_URL` / `LOCAL_EMBED_MODEL` | Ollama `/api/embed` (or LM Studio `/v1/embeddings`) + 768d embedding model. |
+
+## Local mode (zero cloud touch)
+
+`LOCAL_MODE=true` routes generation to LM Studio and embeddings to Ollama/LM Studio with **no network calls to OpenAI or Anthropic** — enforced by `lib/local-mode.ts`, which monkey-patches `fetch` to throw on any non-localhost request and refuses to start if a cloud key is present. Embedding dimension drops 1536→768, so switching modes requires a wipe + re-ingest. Full write-up + benchmarks: `../findings_local_port.md`.
+
+```bash
+cp .env.cloud.local .env.local           # (created on first switch) restore cloud later
+# edit .env.local: LOCAL_MODE=true, remove cloud keys, set LOCAL_* (see .env.local.example)
+rm -rf data/dataroom.db data/files/ && npm run migrate
+npm run ingest:fixtures                   # ingest test_fixtures/ at 768-dim
+npm run smoke                             # 8-query smoke, writes data/smoke-<mode>-*.json
+```
 
 ## Pipeline detail
 
@@ -119,11 +150,47 @@ app/
 2. **Parse** (`lib/parsers/`) — per-mime dispatch to plain markdown. Tables in XLSX/CSV become real markdown tables.
 3. **Scrub** (`lib/scrubber.ts`) — server-side regex sweep redacts API keys, PATs, AWS access keys, Stripe keys, Slack tokens, PEM private keys, JWTs. Logged but not blocked.
 4. **Chunk** (`lib/chunker.ts`) — markdown-aware: splits on headings, keeps tables whole up to a hard cap, soft overlap between chunks so context survives boundaries. Defaults: 200/1200/100/4000.
-5. **Embed** (`lib/embeddings.ts`) — batched against OpenAI (96 per request). Every vector unit-normalized on receive.
-6. **Index** (`lib/vector.ts`) — inserted into both SQLite (`chunks.embedding` as a `BLOB`) and the in-memory `Map<chunkId, Float32Array>`. Status flips to `ready`.
-7. **Query** (`POST /api/chat`) — embed the question → dot-product against the in-memory map → top-K → answerability gate. If the gate passes, build `<source id="Sn">` blocks (with one chunk of context on either side) and call Claude with tool-use forcing the answer into a shape with citations, confidence, follow-ups, and `answerable`.
-8. **Validate** — every cited quote must appear verbatim (whitespace-normalized) in the chunk it points at. Invalid citations dropped. Fact-asserting answer with zero validated citations → one stricter-retry → if still zero, force `answerable: false`.
-9. **Persist** — append assistant message with validated `citations`, `followups`, `confidence`, `prompt_version`. Audit row written for every ask.
+5. **Compliance** (`lib/compliance/`) — regex pass + cached Claude Haiku semantic pass classify the doc into `phi`/`pii`/`pci`/`financial`/`legal-confidential` with `block`/`warn` severity. Writes one `document_compliance` row; chunks inherit the doc's labels. See [Compliance checks](#compliance-checks).
+6. **Embed** (`lib/embeddings.ts`) — batched against OpenAI (96 per request). Every vector unit-normalized on receive.
+7. **Index** (`lib/vector.ts`) — inserted into both SQLite (`chunks.embedding` as a `BLOB`) and the in-memory `Map<chunkId, Float32Array>`. Status flips to `ready`.
+8. **Query** (`POST /api/chat`) — embed the question → dot-product against the in-memory map → top-K → answerability gate. If the gate passes, build `<source id="Sn">` blocks (with one chunk of context on either side) and call Claude with tool-use forcing the answer into a shape with citations, confidence, follow-ups, and `answerable`.
+9. **Validate** — every cited quote must appear verbatim (whitespace-normalized) in the chunk it points at. Invalid citations dropped. Fact-asserting answer with zero validated citations → one stricter-retry → if still zero, force `answerable: false`.
+10. **Persist** — append assistant message with validated `citations`, `followups`, `confidence`, `prompt_version`. Audit row written for every ask.
+
+## Compliance checks
+
+Every ingested document is automatically classified for sensitive data. This is detection and reporting — not HIPAA certification, access control, or encryption. It tells you *which* documents hold *what classes* of sensitive data so you can decide what to do.
+
+**Two passes, merged into one `document_compliance` row:**
+
+- **Regex** (`lib/compliance/regex.ts`) — deterministic, runs every time. SSN (with grouping sanity check), credit cards (Luhn), CVV/MRN/ICD-10/DOB/phone/email/driver-license/passport, bank-account/routing (ABA checksum)/IBAN (mod-97), and attorney-confidential markers. Several detectors only fire near a context word (a 9-digit run is "routing" only next to *routing*/*aba*; a date is a DOB only near *born*/*dob*). Snippets are redacted — the raw value never lands in the report.
+- **LLM** (`lib/compliance/llm.ts`) — Claude Haiku reads the scrubbed markdown and catches what regex can't: named individuals in prose, contracts, internal commercial strategy. Schema-bound via tool-use, `temperature: 0`, consolidated to ≤3 findings per doc. **Cached** on `(content_hash, prompt_version, model)` — an unchanged doc never re-pays for the call.
+
+**Labels** stack per doc: `phi · pii · pci · financial · secrets · legal-confidential · clean`. **Severity** is `block` (real and dangerous — SSN, card, MRN, account number, live secret) or `warn` (worth surfacing, possibly a false positive). Secrets at `block` are already redacted upstream by the scrubber, so compliance sees `[REDACTED:…]` by the time it runs.
+
+### Run the audit
+
+```bash
+npm run compliance:audit        # → data/compliance-report-<timestamp>.md
+```
+
+Walks the corpus, runs both passes (cached), then adds an **adversarial pass** where Claude Opus answers "if a stranger got this doc, what's the worst that happens, and who should it be restricted to?" — then writes a markdown report: summary table, per-doc findings with redacted snippets, the adversarial narrative, and a recommendation (redact / restrict / keep). This is what you hand to a customer to show the corpus's compliance posture.
+
+### Endpoints
+
+```
+GET  /api/admin/compliance/summary        corpus stats (by severity, by label, top offenders)
+GET  /api/admin/compliance/document/:id    full findings for one doc
+POST /api/admin/compliance/rescan/:id      re-run one doc
+POST /api/admin/compliance/rescan-all      re-run the corpus → { job_id, scanned, summary }
+```
+
+### Interpreting & acting on findings
+
+- `block` → there's a real identifier in the doc. Open it, redact the span, re-upload. Re-ingest with identical bytes is a no-op; edit the file first.
+- `warn` → review and decide. Most `warn` items (a name, a vendor price) are fine to keep — the label is what the texting agent's access tiers will key off (see `texting_agent_access_tiers.md`), not a reason to delete.
+- **Reviewed-and-accepted** is a manual step for v0: note it in the report. There is no "mark as reviewed" state in the DB yet.
+- **Bumping `COMPLIANCE_PROMPT_VERSION`** (in `lib/compliance/llm.ts`) invalidates the LLM cache for the new version, so the next ingest/rescan re-runs the semantic pass. Use this after editing the prompt.
 
 ## Caveats
 
@@ -141,10 +208,12 @@ test/
 ├─ scrubber.test.ts     5 tests — Anthropic/GitHub/AWS/PEM patterns + clean text
 ├─ citations.test.ts    5 tests — quote-in-chunk validation + fact-detection
 ├─ parsers.test.ts      4 tests — CSV/JSON/MD/plain text round-trips
-└─ vector.test.ts       2 tests — dot-product ordering + delete-syncs-index
+├─ vector.test.ts       2 tests — dot-product ordering + delete-syncs-index
+└─ compliance.test.ts   10 tests — fixture detections, checksum validators, redacted snippets
+   fixtures/            seeded PHI/PII/clean files the detectors run against
 ```
 
-`npm test` runs all 20 in under a second.
+`npm test` runs all 30 in under a second. The one LLM-pass test self-skips unless `ANTHROPIC_API_KEY` is set.
 
 ---
 

@@ -1,5 +1,5 @@
 import { search, type SearchHit } from "./vector";
-import { RETRIEVAL } from "./constants";
+import { RETRIEVAL, MAX_RETRIES } from "./constants";
 import {
   validateCitations,
   assertsFact,
@@ -7,7 +7,7 @@ import {
   type SubmitAnswer,
 } from "./citations";
 import { buildSystemPrompt, STRICTER_RETRY_NUDGE, PROMPT_VERSION } from "./prompts";
-import { callAnthropic, type ChatHistory } from "./anthropic";
+import { callLLM, type ChatHistory } from "./llm";
 import { getChunkWithContext } from "./vector";
 
 export type AnswerResult = SubmitAnswer & {
@@ -114,7 +114,7 @@ export async function answerQuestion(
   const systemPrompt = buildSystemPrompt();
   const userTurn = `<context>\n${context}\n</context>\n\nQuestion: ${question}`;
 
-  let { raw, rawText } = await callAnthropic(systemPrompt, userTurn, history);
+  let { raw, rawText } = await callLLM(systemPrompt, userTurn, history);
   if (!raw) {
     return {
       answerable: false,
@@ -131,28 +131,38 @@ export async function answerQuestion(
 
   let validated = validateCitations(raw, chunks);
 
+  // Grounding retries: a fact-asserting answer with zero valid citations gets
+  // re-asked with a stricter nudge. Local models miss tool-use / quote
+  // verbatim more often, so MAX_RETRIES is higher there (see constants).
+  let attempts = 0;
+  while (
+    validated.answerable &&
+    validated.citations.length === 0 &&
+    assertsFact(validated.answer) &&
+    attempts < MAX_RETRIES
+  ) {
+    attempts++;
+    const retry = await callLLM(
+      `${systemPrompt}\n\n${STRICTER_RETRY_NUDGE}`,
+      userTurn,
+      history,
+    );
+    if (!retry.raw) break;
+    validated = validateCitations(retry.raw, chunks);
+  }
+
   if (
     validated.answerable &&
     validated.citations.length === 0 &&
     assertsFact(validated.answer)
   ) {
-    const retry = await callAnthropic(
-      `${systemPrompt}\n\n${STRICTER_RETRY_NUDGE}`,
-      userTurn,
-      history,
-    );
-    if (retry.raw) {
-      validated = validateCitations(retry.raw, chunks);
-      if (validated.citations.length === 0) {
-        validated = {
-          ...validated,
-          answerable: false,
-          confidence: "none",
-          answer:
-            "I couldn't ground that answer in the data room. The retrieved sources don't directly support a confident answer.",
-        };
-      }
-    }
+    validated = {
+      ...validated,
+      answerable: false,
+      confidence: "none",
+      answer:
+        "I couldn't ground that answer in the data room. The retrieved sources don't directly support a confident answer.",
+    };
   }
 
   const citationsWithDoc = validated.citations.map((c) => {

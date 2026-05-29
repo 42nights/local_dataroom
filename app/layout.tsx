@@ -1,3 +1,4 @@
+import "../lib/local-mode";
 import type { Metadata } from "next";
 import { Inter, Crimson_Pro } from "next/font/google";
 import { Toaster } from "sonner";
