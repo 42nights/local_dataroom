@@ -39,7 +39,14 @@ export function runMigrations() {
   addColumnIfMissing("documents", "tier", "TEXT");
   // Self-reference: a realtime capture folded into a daily summary points at
   // the summary's documents row. Searchable but ranked lower once consolidated.
-  addColumnIfMissing("documents", "consolidated_into", "INTEGER");
+  // SQLite can't ADD a CONSTRAINT, but ADD COLUMN with a REFERENCES clause IS
+  // allowed when the column defaults to NULL — so this is a real FK (ON DELETE
+  // SET NULL: deleting a summary un-folds its sources rather than dangling).
+  addColumnIfMissing(
+    "documents",
+    "consolidated_into",
+    "INTEGER REFERENCES documents(id) ON DELETE SET NULL",
+  );
   addColumnIfMissing("documents", "highlights_json", "TEXT");
   addColumnIfMissing("documents", "note", "TEXT");
 
