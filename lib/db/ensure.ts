@@ -13,13 +13,19 @@ export function ensureSchema() {
   const tables = db
     .prepare(
       `SELECT name FROM sqlite_master
-       WHERE type='table' AND name IN ('documents','document_compliance')`,
+       WHERE type='table' AND name IN
+         ('documents','document_compliance','web_brain_tokens')`,
     )
     .all() as Array<{ name: string }>;
   const names = new Set(tables.map((t) => t.name));
-  // Run migrations on a fresh DB (no documents) or when an older DB predates
-  // the compliance addendum. runMigrations is idempotent.
-  if (!names.has("documents") || !names.has("document_compliance")) {
+  // Run migrations on a fresh DB (no documents), an older DB that predates the
+  // compliance addendum, or one that predates Web Brain (no web_brain_tokens).
+  // runMigrations is idempotent.
+  if (
+    !names.has("documents") ||
+    !names.has("document_compliance") ||
+    !names.has("web_brain_tokens")
+  ) {
     runMigrations();
   }
   ensured = true;

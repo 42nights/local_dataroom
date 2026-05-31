@@ -6,7 +6,7 @@ import useSWR from "swr";
 import { fetcher } from "@/lib/api-client";
 import type { ThreadRow } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { FileText, MessageSquare, BookOpen } from "lucide-react";
+import { FileText, MessageSquare, BookOpen, Brain } from "lucide-react";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -20,6 +20,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const nav = [
     { href: "/sources", label: "Sources", icon: FileText },
     { href: "/new-chat", label: "New chat", icon: MessageSquare },
+    { href: "/brain", label: "Brain", icon: Brain },
     { href: "/how-it-works", label: "How it works", icon: BookOpen },
   ];
 

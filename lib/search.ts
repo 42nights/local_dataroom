@@ -26,7 +26,7 @@ export type ContextWithChunks = {
   chunks: ContextChunk[];
 };
 
-function buildContextBlock(hits: SearchHit[]): ContextWithChunks {
+export function buildContextBlock(hits: SearchHit[]): ContextWithChunks {
   // Group adjacent chunks per document; expand with surrounding context.
   const byDoc = new Map<number, SearchHit[]>();
   for (const h of hits) {
@@ -93,7 +93,23 @@ export async function answerQuestion(
     limit: RETRIEVAL.limit,
     minScore: 0,
   });
+  return answerFromHits(question, hits, buildSystemPrompt(), history);
+}
 
+/**
+ * The grounded-answer core, factored out of answerQuestion so other retrievers
+ * (e.g. Web Brain's tier-aware search) can reuse the exact context-build →
+ * callLLM → validateCitations → grounding-retry pipeline with their OWN hits
+ * and system prompt. answerQuestion is just this with the default search +
+ * dataroom prompt.
+ */
+export async function answerFromHits(
+  question: string,
+  hits: SearchHit[],
+  systemPrompt: string,
+  history: ChatHistory = [],
+  opts: { emptyMessage?: string } = {},
+): Promise<AnswerResult> {
   if (
     hits.length < RETRIEVAL.anyResultMin ||
     (hits[0]?.score ?? 0) < RETRIEVAL.topScoreMin
@@ -101,6 +117,7 @@ export async function answerQuestion(
     return {
       answerable: false,
       answer:
+        opts.emptyMessage ??
         "I don't have information about that in the data room. Try rephrasing, or upload a file that covers it.",
       citations: [],
       confidence: "none",
@@ -111,7 +128,6 @@ export async function answerQuestion(
   }
 
   const { context, chunks } = buildContextBlock(hits);
-  const systemPrompt = buildSystemPrompt();
   const userTurn = `<context>\n${context}\n</context>\n\nQuestion: ${question}`;
 
   let { raw, rawText } = await callLLM(systemPrompt, userTurn, history);

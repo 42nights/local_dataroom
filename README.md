@@ -192,9 +192,64 @@ POST /api/admin/compliance/rescan-all      re-run the corpus → { job_id, scann
 - **Reviewed-and-accepted** is a manual step for v0: note it in the report. There is no "mark as reviewed" state in the DB yet.
 - **Bumping `COMPLIANCE_PROMPT_VERSION`** (in `lib/compliance/llm.ts`) invalidates the LLM cache for the new version, so the next ingest/rescan re-runs the semantic pass. Use this after editing the prompt.
 
+## Web Brain (browser memory)
+
+A Chrome extension that captures what you read and folds it into this same data
+room as a new ingestion source. Captures land as `documents` rows tagged
+`source='web_brain'`, chunked + embedded into the same `chunks` table, so the
+brain rides on the existing retrieval, citation, and compliance plumbing.
+
+**Tiered memory.** A capture starts at `tier='realtime'`. Cron jobs consolidate
+upward — realtime → daily → weekly → monthly — each tier an LLM-compressed,
+denser summary. A consolidated capture is marked `consolidated_into` and ranked
+lower; its summary becomes the primary search target (it stays as the citation).
+
+**Cloud vs local.** Same `INFERENCE_MODE` split as the rest of the app. Cloud:
+the extension sends scrubbed page text, the backend compresses with Claude. Local
+(`LOCAL_MODE=true`): the extension compresses in-browser with WebLLM and only the
+digest leaves the device. Either way a server-side scrubber (`lib/webbrain/
+scrubber.ts`) redacts secrets + PII and **drops** any capture with > 5 redactions
+before it touches the LLM or storage.
+
+**Endpoints** (extension calls use `Authorization: Bearer <token>`):
+
+| Route | Purpose |
+|---|---|
+| `POST /api/extension/connect` | Mint an extension token (passcode-gated when `APP_PASSCODE` set) |
+| `POST /api/webbrain/capture` | Ingest one capture → scrub → compress → embed → chunk |
+| `GET  /api/webbrain/search` | Tier-aware vector search over captures |
+| `POST /api/webbrain/chat` | RAG chat over the brain (cites url + date + tier) |
+| `POST /api/webbrain/consolidate` | Cron-fired tier consolidation (`?tier=daily`, `CRON_SECRET`) |
+| `POST /api/brain/chat` | Dashboard `/brain` chat (passcode-gated, no token) |
+
+**Quick start.**
+
+```bash
+# 1. backend — migration runs automatically on first request; or:
+npm run migrate
+npm run dev
+
+# 2. extension — build + load unpacked
+cd extensions/web-brain && npm install && npm run build
+#    chrome://extensions → Developer mode → Load unpacked → extensions/web-brain/dist
+#    (local/privacy mode also needs: npm install @mlc-ai/web-llm)
+
+# 3. connect — open http://localhost:3000/extension/connect, copy the token,
+#    paste it into the extension's Settings tab.
+
+# 4. consolidation — Vercel crons (vercel.json) hit /api/webbrain/consolidate,
+#    or run it by hand / backfill history:
+npm run webbrain:consolidate            # daily+weekly+monthly, trailing windows
+npm run webbrain:consolidate all --backfill
+```
+
+Read the full brain over all your reading at `/brain` in the dashboard.
+
 ## Caveats
 
 - No streaming — answers complete in a single tool-use call (4–10s).
+- Web Brain is single-tenant (no `user_id`): one passcode, one logical owner. Multi-user isolation is a `user_id` column away.
+- Web Brain consolidation cadence is UTC (`vercel.json`), not per-user-local — the spec's "user-local" needs a per-user timezone column.
 - Pure vector search. FTS5 hybrid is sketched in `lib/db/schema.sql` and is a ~30-line follow-up.
 - PDFs with complex tables can lose structure under `pdfjs-dist`. A LlamaParse fallback is sketched in the original spec.
 - Designed for ≤ 20 files. The in-memory index grows linearly with chunks; past ~10k chunks, swap to `sqlite-vec` or HNSW (~100-line change).

@@ -99,3 +99,43 @@ CREATE TABLE IF NOT EXISTS compliance_llm_cache (
 
 -- chunks.compliance_labels_json / compliance_severity are added by migrate.ts
 -- via ALTER TABLE (SQLite has no idempotent ADD COLUMN inside this file).
+
+-- Web Brain (v0.3) -----------------------------------------------------------
+-- The browser extension's captures become `documents` rows tagged
+-- source='web_brain' (chunks always need a parent document, so the capture is
+-- the document and its readable text is chunked underneath it). The web_brain
+-- columns on `documents` are added idempotently by migrate.ts. These two tables
+-- are new.
+
+-- One row per tier consolidation (a daily/weekly/monthly memory rollup). The
+-- rollup's compressed summary is ALSO stored as a documents row (tier=<tier>);
+-- parent_document_id points at it. topics_json is the structured summary.
+CREATE TABLE IF NOT EXISTS web_brain_consolidations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tier TEXT NOT NULL,                       -- 'daily' | 'weekly' | 'monthly'
+  window_start INTEGER NOT NULL,            -- inclusive, ms epoch
+  window_end INTEGER NOT NULL,              -- exclusive, ms epoch
+  source_count INTEGER NOT NULL,            -- captures folded in
+  topics_json TEXT NOT NULL,                -- [{summary, supporting_captures, optional_conclusion}]
+  parent_document_id INTEGER REFERENCES documents(id) ON DELETE CASCADE,
+  created_at INTEGER NOT NULL,
+  UNIQUE(tier, window_start, window_end)
+);
+
+CREATE INDEX IF NOT EXISTS idx_wbc_tier_window
+  ON web_brain_consolidations(tier, window_start);
+
+-- Extension auth: a long-lived, revocable Bearer credential per install. We
+-- store only the sha256 hash; the raw token is shown once at mint time and
+-- lives in chrome.storage.local thereafter. No user_id — the dataroom is
+-- single-tenant (one passcode), so every install shares one logical owner.
+CREATE TABLE IF NOT EXISTS web_brain_tokens (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  token_hash TEXT NOT NULL UNIQUE,          -- sha256(raw token)
+  device_label TEXT,                         -- "Chrome on MacBook Pro"
+  created_at INTEGER NOT NULL,
+  last_used_at INTEGER,
+  revoked_at INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_wbt_hash ON web_brain_tokens(token_hash);

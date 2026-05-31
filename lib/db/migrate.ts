@@ -29,4 +29,24 @@ export function runMigrations() {
   // idempotent against an existing chunks table.
   addColumnIfMissing("chunks", "compliance_labels_json", "TEXT");
   addColumnIfMissing("chunks", "compliance_severity", "TEXT");
+
+  // Web Brain (v0.3): a capture / tier-summary IS a documents row. These
+  // columns tag it. Additive on the existing documents table, so they go here
+  // (ALTER) rather than in schema.sql. NULL source is treated as 'upload'.
+  addColumnIfMissing("documents", "source", "TEXT");
+  addColumnIfMissing("documents", "source_url", "TEXT");
+  addColumnIfMissing("documents", "captured_at", "INTEGER");
+  addColumnIfMissing("documents", "tier", "TEXT");
+  // Self-reference: a realtime capture folded into a daily summary points at
+  // the summary's documents row. Searchable but ranked lower once consolidated.
+  addColumnIfMissing("documents", "consolidated_into", "INTEGER");
+  addColumnIfMissing("documents", "highlights_json", "TEXT");
+  addColumnIfMissing("documents", "note", "TEXT");
+
+  // Indexes for source-scoped + tier-aware retrieval. CREATE INDEX IF NOT
+  // EXISTS is idempotent even though the columns were just ALTERed in.
+  db.exec(
+    `CREATE INDEX IF NOT EXISTS idx_documents_source ON documents(source);
+     CREATE INDEX IF NOT EXISTS idx_documents_tier_captured ON documents(tier, captured_at);`,
+  );
 }
