@@ -1,31 +1,29 @@
-import Database from "better-sqlite3";
-import fs from "node:fs";
-import path from "node:path";
+import { ConvexHttpClient } from "convex/browser";
 
-const DATA_DIR = path.resolve(process.cwd(), "data");
-const DB_PATH = path.join(DATA_DIR, "dataroom.db");
-const FILES_DIR = path.join(DATA_DIR, "files");
+// Shared ConvexHttpClient for server-side use in Next.js route handlers.
+// Using the deploy key for admin-level access so mutations don't require
+// end-user auth tokens (this is a single-tenant app).
+// NOTE: ConvexHttpClient queues mutations by default — pass { skipQueue: true }
+// when making parallel mutation calls from the same client instance.
 
-if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-if (!fs.existsSync(FILES_DIR)) fs.mkdirSync(FILES_DIR, { recursive: true });
+const url = process.env.NEXT_PUBLIC_CONVEX_URL;
+if (!url) throw new Error("NEXT_PUBLIC_CONVEX_URL is not set");
 
 declare global {
   // eslint-disable-next-line no-var
-  var __dataroom_db: Database.Database | undefined;
+  var __dataroom_convex: ConvexHttpClient | undefined;
 }
 
-function openDb(): Database.Database {
-  const d = new Database(DB_PATH);
-  d.pragma("journal_mode = WAL");
-  d.pragma("foreign_keys = ON");
-  return d;
+function makeClient(): ConvexHttpClient {
+  const c = new ConvexHttpClient(url as string);
+  const deployKey = process.env.CONVEX_DEPLOY_KEY;
+  if (deployKey) {
+    // setAdminAuth is internal but stable — gives write access with the deploy key
+    (c as unknown as { setAdminAuth(k: string): void }).setAdminAuth(deployKey);
+  }
+  return c;
 }
 
-export const db: Database.Database = globalThis.__dataroom_db ?? openDb();
-if (!globalThis.__dataroom_db) globalThis.__dataroom_db = db;
-
-export const PATHS = {
-  DATA_DIR,
-  FILES_DIR,
-  DB_PATH,
-};
+export const convex: ConvexHttpClient =
+  globalThis.__dataroom_convex ?? makeClient();
+if (!globalThis.__dataroom_convex) globalThis.__dataroom_convex = convex;

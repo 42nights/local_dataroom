@@ -270,6 +270,76 @@ test/
 
 `npm test` runs all 30 in under a second. The one LLM-pass test self-skips unless `ANTHROPIC_API_KEY` is set.
 
+## Deploy as a Castle template
+
+Dataroom ships as a Castle template. One click in the Castle dashboard provisions a Vercel project, a fresh `data/dataroom.db`, and a `.env` prefilled with the tenant and Castle vars. What you need to know:
+
+### Tenant env contract
+
+Set these in your Vercel project env (or equivalent):
+
+```
+DATAROOM_TENANT_SLUG=acme          # activates tenant mode
+DATAROOM_TENANT_DISPLAY_NAME=Acme  # shown in app title / footer
+DATAROOM_TENANT_PUBLIC_URL=https://dataroom.acme.com
+DATAROOM_LOGO_URL=https://cdn.acme.com/logo.png   # optional favicon
+DATAROOM_PRIMARY_COLOR=#0066ff                     # optional brand color
+CASTLE_API_URL=https://api.castle.42nights.com
+CASTLE_DEPLOYMENT_ID=<id from Castle dashboard>
+CASTLE_WEBHOOK_SECRET=<secret from Castle dashboard>
+OPENAI_API_KEY=sk-...
+ANTHROPIC_API_KEY=sk-ant-...
+APP_PASSCODE=<strong passcode for the tenant>
+```
+
+All tenant vars are optional individually. Setting `DATAROOM_TENANT_SLUG` activates tenant mode and requires `DATAROOM_TENANT_PUBLIC_URL`, `CASTLE_DEPLOYMENT_ID`, and `CASTLE_API_URL` — the app will throw at startup if those are missing.
+
+### Pattern A: per-tenant Vercel project + SQLite
+
+The recommended deployment pattern is one Vercel project per tenant with a persistent volume (or Vercel's file-system on a Pro plan) mounted at `./data/`. Each tenant gets:
+- Their own `data/dataroom.db` (no row-level multi-tenancy)
+- Their own `APP_PASSCODE`
+- Their own OpenAI/Anthropic billing (or shared keys with per-tenant cost attribution via `DATAROOM_TENANT_SLUG`)
+
+This means there is no cross-tenant data risk — the DB is physically separate. Multi-tenant-in-one-DB is a future `user_id` column away.
+
+### Mode-lock after first boot
+
+The embedding dimension is written at ingest time. Cloud mode uses 1536d (`text-embedding-3-small`); local mode uses 768d. Switching modes after any document has been ingested requires wiping the DB and re-ingesting. This is by design — mixed-dimension indexes silently break cosine similarity. If you need to switch:
+
+```bash
+rm data/dataroom.db data/files/
+npm run migrate
+# re-upload documents or run npm run ingest:fixtures
+```
+
+Use `DATAROOM_MODE=local` (or `LOCAL_MODE=true`) to lock the instance to local models. `DATAROOM_MODE` is the preferred var in Castle deployments.
+
+### Compliance levels
+
+Control ingestion-time LLM spend with `DATAROOM_COMPLIANCE_LEVEL`:
+
+- `standard` (default) — regex + Claude Haiku semantic pass. Haiku calls are cached by content hash, so re-ingesting the same bytes is free.
+- `off` — regex only. Zero Haiku calls during ingest. Good for bulk-load bootstrapping or cost-constrained tenants. Run `npm run compliance:audit` afterward to fill in the semantic findings.
+- `strict` — same as standard currently; reserved for a future secondary adversarial pass.
+
+### Web Brain as an ingestion source
+
+Each tenant's Chrome extension instance should be pointed at the tenant's Dataroom URL. See [docs/template-handoff.md](docs/template-handoff.md#web-brain--per-tenant-backend-url) for the paste-on-install flow. Captures from the extension land in the same SQLite store as uploaded documents and are fully searchable from the main chat.
+
+### Castle events
+
+Two events fire automatically when Castle vars are configured:
+
+- `document_ingested` — fired after every successful ingest, with `document_id`, `chunk_count`, and the compliance `labels` array.
+- `chat_answered` — fired after every answered chat turn, with `thread_id`, `citation_count`, and `answerable`.
+
+Events are fire-and-forget (1 retry, swallowed on failure) and never block the request path.
+
+### Full handoff guide
+
+See [docs/template-handoff.md](docs/template-handoff.md) — env table, first-60-seconds walkthrough, failure modes, Web Brain install note, and first-call checklist.
+
 ---
 
 *v0.2 · local-only · hand-rolled RAG · grounded answers or none*

@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ensureSchema } from "@/lib/db/ensure";
 import { authExtension } from "@/lib/auth/extension";
 import { searchWebBrain } from "@/lib/webbrain/search";
 
@@ -7,8 +6,7 @@ export const runtime = "nodejs";
 export const maxDuration = 30;
 
 export async function GET(req: NextRequest) {
-  ensureSchema();
-  if (!authExtension(req)) {
+  if (!(await authExtension(req))) {
     return NextResponse.json({ error: "invalid or missing token" }, { status: 401 });
   }
 

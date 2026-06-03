@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ensureSchema } from "@/lib/db/ensure";
 import { answerWebBrain, toWire } from "@/lib/webbrain/chat";
 import { audit } from "@/lib/audit";
 import type { ChatHistory } from "@/lib/llm";
@@ -7,14 +6,7 @@ import type { ChatHistory } from "@/lib/llm";
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
-/**
- * Dashboard-side Web Brain chat (the /brain page). Unlike the extension's
- * /api/webbrain/chat it takes NO Bearer token — it's gated by the app's
- * passcode like the rest of the dashboard. Stateless: history is passed by the
- * client (no thread persistence in v0).
- */
 export async function POST(req: NextRequest) {
-  ensureSchema();
   const body = (await req.json().catch(() => ({}))) as {
     question?: string;
     history?: ChatHistory;
@@ -36,7 +28,7 @@ export async function POST(req: NextRequest) {
         .slice(-6)
     : [];
 
-  audit("webbrain_chat", "query", question.slice(0, 80), { source: "dashboard" });
+  await audit("webbrain_chat", "query", question.slice(0, 80), { source: "dashboard" });
 
   try {
     return NextResponse.json(toWire(await answerWebBrain(question, history)));

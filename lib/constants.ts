@@ -1,7 +1,20 @@
 // Local mode: when LOCAL_MODE=true the whole stack runs against on-device
 // models (LM Studio / Ollama) and never touches OpenAI or Anthropic. See
 // lib/local-mode.ts for the hard network guard and build_spec_dataroom_local_port.md.
-export const LOCAL_MODE = process.env.LOCAL_MODE === "true";
+// DATAROOM_MODE="local" is a non-breaking alias for LOCAL_MODE=true.
+export const LOCAL_MODE =
+  process.env.LOCAL_MODE === "true" || process.env.DATAROOM_MODE === "local";
+
+// Compliance level: controls whether the (more expensive) LLM semantic pass
+// runs at ingest time. "standard" = regex + LLM (existing default). "strict" =
+// same as standard for now (hook for a future secondary LLM pass). "off" =
+// regex-only, no Haiku calls during ingest.
+export type ComplianceLevel = "standard" | "strict" | "off";
+export const DATAROOM_COMPLIANCE_LEVEL: ComplianceLevel = (() => {
+  const v = process.env.DATAROOM_COMPLIANCE_LEVEL;
+  if (v === "strict" || v === "off") return v;
+  return "standard";
+})();
 
 // --- Embeddings -------------------------------------------------------------
 // Cloud: OpenAI text-embedding-3-small (1536d). Local: a 768d model served by

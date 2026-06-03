@@ -17,6 +17,10 @@
   --card: 0 0% 100%;
   --card-foreground: 0 0% 7%;
   --radius: 8px;
+  /* Tenant theming: override with DATAROOM_PRIMARY_COLOR injected by layout.tsx.
+     Falls back to --primary so existing styles are untouched when unset. */
+  --brand-accent: var(--tenant-primary, var(--primary));
+  --tenant-primary: var(--primary);
 }
 
 html,

@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ensureSchema } from "@/lib/db/ensure";
 import { ingestFile } from "@/lib/ingest";
 import { MAX_UPLOAD_BYTES } from "@/lib/constants";
 
@@ -7,8 +6,6 @@ export const runtime = "nodejs";
 export const maxDuration = 120;
 
 export async function POST(req: NextRequest) {
-  ensureSchema();
-
   const form = await req.formData();
   const file = form.get("file");
   if (!(file instanceof File)) {
@@ -27,8 +24,6 @@ export async function POST(req: NextRequest) {
 
   const bytes = Buffer.from(await file.arrayBuffer());
 
-  // Fire-and-forget would be wrong: API routes need to await to keep the
-  // process alive for the embed/parse work in dev. Await the full ingest.
   const result = await ingestFile({
     bytes,
     originalFilename: file.name,

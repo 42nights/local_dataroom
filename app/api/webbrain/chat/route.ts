@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ensureSchema } from "@/lib/db/ensure";
 import { authExtension } from "@/lib/auth/extension";
 import { answerWebBrain, toWire } from "@/lib/webbrain/chat";
 import { audit } from "@/lib/audit";
@@ -9,8 +8,7 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {
-  ensureSchema();
-  if (!authExtension(req)) {
+  if (!(await authExtension(req))) {
     return NextResponse.json({ error: "invalid or missing token" }, { status: 401 });
   }
 
@@ -35,7 +33,7 @@ export async function POST(req: NextRequest) {
         .slice(-6)
     : [];
 
-  audit("webbrain_chat", "query", question.slice(0, 80), { length: question.length });
+  await audit("webbrain_chat", "query", question.slice(0, 80), { length: question.length });
 
   try {
     return NextResponse.json(toWire(await answerWebBrain(question, history)));

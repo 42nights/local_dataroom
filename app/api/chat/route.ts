@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ensureSchema } from "@/lib/db/ensure";
 import {
   appendMessage,
   createThread,
@@ -9,12 +8,12 @@ import {
 } from "@/lib/chat-db";
 import { answerQuestion } from "@/lib/search";
 import { audit } from "@/lib/audit";
+import { emitDeploymentEvent } from "@/lib/castle/events";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {
-  ensureSchema();
   const body = (await req.json().catch(() => ({}))) as {
     threadId?: number;
     message?: string;
@@ -28,30 +27,30 @@ export async function POST(req: NextRequest) {
   }
 
   let threadId = body.threadId;
-  if (!threadId || !getThread(threadId)) {
-    threadId = createThread(message.slice(0, 80));
+  if (!threadId || !(await getThread(threadId))) {
+    threadId = await createThread(message.slice(0, 80));
   } else {
-    const existing = getThread(threadId)!;
+    const existing = (await getThread(threadId))!;
     if (!existing.title || existing.title === "New chat") {
-      touchThread(threadId, message.slice(0, 80));
+      await touchThread(threadId, message.slice(0, 80));
     } else {
-      touchThread(threadId);
+      await touchThread(threadId);
     }
   }
 
-  appendMessage({
+  await appendMessage({
     threadId,
     role: "user",
     content: message,
     status: "complete",
   });
-  audit("ask", "thread", threadId, { length: message.length });
+  await audit("ask", "thread", threadId, { length: message.length });
 
-  const history = getRecentHistory(threadId, 6).slice(0, -1); // exclude the just-appended user msg
+  const history = (await getRecentHistory(threadId, 6)).slice(0, -1);
 
   try {
     const result = await answerQuestion(message, history);
-    const assistantId = appendMessage({
+    const assistantId = await appendMessage({
       threadId,
       role: "assistant",
       content: result.answer,
@@ -62,6 +61,14 @@ export async function POST(req: NextRequest) {
       followups: result.followups,
       promptVersion: result.promptVersion,
     });
+
+    void emitDeploymentEvent({
+      kind: "chat_answered",
+      thread_id: String(threadId),
+      citation_count: result.citationsWithDoc.length,
+      answerable: result.answerable,
+    });
+
     return NextResponse.json({
       threadId,
       assistantMessageId: assistantId,
@@ -72,16 +79,16 @@ export async function POST(req: NextRequest) {
       followups: result.followups,
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    const assistantId = appendMessage({
+    const errMsg = err instanceof Error ? err.message : String(err);
+    const assistantId = await appendMessage({
       threadId,
       role: "assistant",
-      content: `Error: ${message}`,
+      content: `Error: ${errMsg}`,
       status: "error",
-      errorMessage: message,
+      errorMessage: errMsg,
     });
     return NextResponse.json(
-      { threadId, assistantMessageId: assistantId, error: message },
+      { threadId, assistantMessageId: assistantId, error: errMsg },
       { status: 500 },
     );
   }

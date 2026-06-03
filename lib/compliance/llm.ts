@@ -2,9 +2,10 @@ import "../local-mode";
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { createHash } from "node:crypto";
-import { db } from "../db";
+import { convex } from "../db";
 import { COMPLIANCE_MODEL } from "../constants";
 import type { Finding } from "./types";
+import { api } from "../../convex/_generated/api";
 
 export const COMPLIANCE_PROMPT_VERSION = "v5";
 
@@ -29,9 +30,6 @@ Hard rules:
 
 For each finding return: label, severity, snippet (the offending span, max 80 chars), rationale (one sentence).`;
 
-// Lenient on string length on purpose: an over-long snippet/rationale from the
-// model must not nuke the whole document's findings (it gets truncated in the
-// mapping below instead). Unknown labels/severities ARE rejected per-item.
 export const ComplianceFindingsSchema = z.object({
   findings: z
     .array(
@@ -63,10 +61,7 @@ const REPORT_TOOL = {
               type: "string" as const,
               enum: ["phi", "pii", "pci", "financial", "legal-confidential"],
             },
-            severity: {
-              type: "string" as const,
-              enum: ["block", "warn"],
-            },
+            severity: { type: "string" as const, enum: ["block", "warn"] },
             snippet: { type: "string" as const },
             rationale: { type: "string" as const },
           },
@@ -88,51 +83,35 @@ function sha256(s: string): string {
   return createHash("sha256").update(s).digest("hex");
 }
 
-function readCache(contentHash: string): Finding[] | null {
-  const row = db
-    .prepare(
-      `SELECT findings_json FROM compliance_llm_cache
-       WHERE content_hash = ? AND prompt_version = ? AND model = ?`,
-    )
-    .get(contentHash, COMPLIANCE_PROMPT_VERSION, COMPLIANCE_MODEL) as
-    | { findings_json: string }
-    | undefined;
+async function readCache(contentHash: string): Promise<Finding[] | null> {
+  const row = await convex.query(api.compliance.getComplianceCache, {
+    content_hash: contentHash,
+    prompt_version: COMPLIANCE_PROMPT_VERSION,
+    model: COMPLIANCE_MODEL,
+  });
   return row ? (JSON.parse(row.findings_json) as Finding[]) : null;
 }
 
-function writeCache(contentHash: string, findings: Finding[]) {
-  db.prepare(
-    `INSERT OR REPLACE INTO compliance_llm_cache
-     (content_hash, prompt_version, model, findings_json, created_at)
-     VALUES (?, ?, ?, ?, ?)`,
-  ).run(
-    contentHash,
-    COMPLIANCE_PROMPT_VERSION,
-    COMPLIANCE_MODEL,
-    JSON.stringify(findings),
-    Date.now(),
-  );
+async function writeCache(contentHash: string, findings: Finding[]): Promise<void> {
+  await convex.mutation(api.compliance.setComplianceCache, {
+    content_hash: contentHash,
+    prompt_version: COMPLIANCE_PROMPT_VERSION,
+    model: COMPLIANCE_MODEL,
+    findings_json: JSON.stringify(findings),
+    created_at: Date.now(),
+  });
 }
 
-/**
- * Semantic compliance pass. Cached by (content_hash, prompt_version, model) so
- * an unchanged document never re-pays for the LLM call. Returns [] (and logs)
- * when no API key is configured, so ingest still works regex-only.
- *
- * @param text     scrubbed markdown to audit
- * @param opts.contentHash  cache key; defaults to a hash of `text`
- */
 export async function llmComplianceScan(
   text: string,
   opts: { contentHash?: string } = {},
 ): Promise<Finding[]> {
   const contentHash = opts.contentHash ?? sha256(text);
 
-  const cached = readCache(contentHash);
+  const cached = await readCache(contentHash);
   if (cached) return cached;
 
   if (!process.env.ANTHROPIC_API_KEY) {
-    // eslint-disable-next-line no-console
     console.warn("[compliance] ANTHROPIC_API_KEY unset — skipping LLM pass");
     return [];
   }
@@ -162,6 +141,6 @@ export async function llmComplianceScan(
       }))
     : [];
 
-  writeCache(contentHash, findings);
+  await writeCache(contentHash, findings);
   return findings;
 }

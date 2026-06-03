@@ -1,4 +1,4 @@
-import { search, type SearchHit } from "./vector";
+import { search, type SearchHit, getChunkWithContext } from "./vector";
 import { RETRIEVAL, MAX_RETRIES } from "./constants";
 import {
   validateCitations,
@@ -8,7 +8,6 @@ import {
 } from "./citations";
 import { buildSystemPrompt, STRICTER_RETRY_NUDGE, PROMPT_VERSION } from "./prompts";
 import { callLLM, type ChatHistory } from "./llm";
-import { getChunkWithContext } from "./vector";
 
 export type AnswerResult = SubmitAnswer & {
   promptVersion: string;
@@ -26,7 +25,7 @@ export type ContextWithChunks = {
   chunks: ContextChunk[];
 };
 
-export function buildContextBlock(hits: SearchHit[]): ContextWithChunks {
+export async function buildContextBlock(hits: SearchHit[]): Promise<ContextWithChunks> {
   // Group adjacent chunks per document; expand with surrounding context.
   const byDoc = new Map<number, SearchHit[]>();
   for (const h of hits) {
@@ -48,7 +47,7 @@ export function buildContextBlock(hits: SearchHit[]): ContextWithChunks {
     const seen = new Set<number>();
     const segments: { idx: number; text: string }[] = [];
     for (const hit of list) {
-      const around = getChunkWithContext(
+      const around = await getChunkWithContext(
         documentId,
         hit.chunkIndex,
         RETRIEVAL.chunkContextBefore,
@@ -96,13 +95,6 @@ export async function answerQuestion(
   return answerFromHits(question, hits, buildSystemPrompt(), history);
 }
 
-/**
- * The grounded-answer core, factored out of answerQuestion so other retrievers
- * (e.g. Web Brain's tier-aware search) can reuse the exact context-build →
- * callLLM → validateCitations → grounding-retry pipeline with their OWN hits
- * and system prompt. answerQuestion is just this with the default search +
- * dataroom prompt.
- */
 export async function answerFromHits(
   question: string,
   hits: SearchHit[],
@@ -127,7 +119,7 @@ export async function answerFromHits(
     };
   }
 
-  const { context, chunks } = buildContextBlock(hits);
+  const { context, chunks } = await buildContextBlock(hits);
   const userTurn = `<context>\n${context}\n</context>\n\nQuestion: ${question}`;
 
   let { raw, rawText } = await callLLM(systemPrompt, userTurn, history);
@@ -147,9 +139,6 @@ export async function answerFromHits(
 
   let validated = validateCitations(raw, chunks);
 
-  // Grounding retries: a fact-asserting answer with zero valid citations gets
-  // re-asked with a stricter nudge. Local models miss tool-use / quote
-  // verbatim more often, so MAX_RETRIES is higher there (see constants).
   let attempts = 0;
   while (
     validated.answerable &&

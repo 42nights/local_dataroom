@@ -8,6 +8,11 @@ import type { ThreadRow } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { FileText, MessageSquare, BookOpen, Brain } from "lucide-react";
 
+// Read tenant display name baked in at build time (server component boundary
+// means we can't import tenant here directly, so we rely on the CSS var + a
+// data attribute set by layout). The footer text stays static.
+const BUILT_ON_CREDIT = "Built on 42nights";
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { data } = useSWR<{ threads: ThreadRow[] }>(
@@ -88,8 +93,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         )}
 
-        <div className="mt-auto p-4 border-t border-border text-[11px] text-muted-foreground">
-          Local-only · v0.2
+        <div className="mt-auto p-4 border-t border-border text-[11px] text-muted-foreground flex flex-col gap-0.5">
+          <span>Local-only · v0.2</span>
+          <span className="opacity-50">{BUILT_ON_CREDIT}</span>
         </div>
       </aside>
 

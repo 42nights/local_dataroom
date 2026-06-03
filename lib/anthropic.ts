@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { GENERATION_MODEL } from "./constants";
 import { SUBMIT_ANSWER_TOOL, type SubmitAnswer, SubmitAnswerSchema } from "./citations";
+import { tenant } from "./tenant";
 
 let _client: Anthropic | null = null;
 function client(): Anthropic {
@@ -28,6 +29,7 @@ export async function callAnthropic(
       ...history.map((m) => ({ role: m.role, content: m.content })),
       { role: "user" as const, content: userTurn },
     ],
+    ...(tenant.slug ? { metadata: { user_id: tenant.slug } } : {}),
   });
 
   const toolBlock = response.content.find(

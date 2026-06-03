@@ -1,15 +1,8 @@
 import { randomBytes } from "node:crypto";
 import type { NextRequest } from "next/server";
-import { db } from "../db";
+import { convex } from "../db";
 import { sha256OfString } from "../hash";
-
-/**
- * Extension auth. A long-lived, revocable Bearer credential per install.
- * We store only sha256(token) — the raw token is shown once at mint time and
- * lives in the extension's chrome.storage.local thereafter. No user_id: the
- * dataroom is single-tenant (one APP_PASSCODE), so the token just proves the
- * caller is an authorized install.
- */
+import { api } from "../../convex/_generated/api";
 
 export type TokenRow = {
   id: number;
@@ -20,37 +13,42 @@ export type TokenRow = {
   revoked_at: number | null;
 };
 
-export function mintToken(deviceLabel?: string): { token: string; id: number } {
+export async function mintToken(deviceLabel?: string): Promise<{ token: string; id: number }> {
   const raw = `wb_${randomBytes(32).toString("base64url")}`;
-  const info = db
-    .prepare(
-      `INSERT INTO web_brain_tokens (token_hash, device_label, created_at)
-       VALUES (?, ?, ?)`,
-    )
-    .run(sha256OfString(raw), deviceLabel ?? null, Date.now());
-  return { token: raw, id: Number(info.lastInsertRowid) };
+  const id = await convex.mutation(api.webbrain.insertToken, {
+    token_hash: sha256OfString(raw),
+    device_label: deviceLabel,
+    created_at: Date.now(),
+  });
+  return { token: raw, id };
 }
 
-export function validateToken(raw: string | null | undefined): TokenRow | null {
+export async function validateToken(raw: string | null | undefined): Promise<TokenRow | null> {
   if (!raw) return null;
-  const row = db
-    .prepare(
-      `SELECT * FROM web_brain_tokens WHERE token_hash = ? AND revoked_at IS NULL`,
-    )
-    .get(sha256OfString(raw)) as TokenRow | undefined;
-  if (!row) return null;
-  db.prepare(`UPDATE web_brain_tokens SET last_used_at = ? WHERE id = ?`).run(
-    Date.now(),
-    row.id,
-  );
-  return row;
+  const row = await convex.query(api.webbrain.getTokenByHash, {
+    token_hash: sha256OfString(raw),
+  });
+  if (!row || row.revoked_at != null) return null;
+  // Update last_used_at (fire-and-forget — don't delay auth)
+  void convex.mutation(api.webbrain.touchToken, {
+    numericId: row.numericId,
+    last_used_at: Date.now(),
+  });
+  return {
+    id: row.numericId,
+    token_hash: row.token_hash,
+    device_label: row.device_label ?? null,
+    created_at: row.created_at,
+    last_used_at: row.last_used_at ?? null,
+    revoked_at: row.revoked_at ?? null,
+  };
 }
 
-export function revokeToken(id: number): void {
-  db.prepare(`UPDATE web_brain_tokens SET revoked_at = ? WHERE id = ?`).run(
-    Date.now(),
-    id,
-  );
+export async function revokeToken(id: number): Promise<void> {
+  await convex.mutation(api.webbrain.revokeToken, {
+    numericId: id,
+    revoked_at: Date.now(),
+  });
 }
 
 export function bearerFrom(req: NextRequest): string | null {
@@ -59,7 +57,6 @@ export function bearerFrom(req: NextRequest): string | null {
   return m ? m[1].trim() : null;
 }
 
-/** Returns the validated token row, or null. Routes turn null into a 401. */
-export function authExtension(req: NextRequest): TokenRow | null {
+export async function authExtension(req: NextRequest): Promise<TokenRow | null> {
   return validateToken(bearerFrom(req));
 }

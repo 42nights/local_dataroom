@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ensureSchema } from "@/lib/db/ensure";
 import { getDocument } from "@/lib/ingest";
 import { getDocumentCompliance } from "@/lib/compliance";
 import type { Finding } from "@/lib/compliance";
@@ -15,15 +14,14 @@ export async function GET(
   _req: NextRequest,
   ctx: { params: Promise<{ id: string }> },
 ) {
-  ensureSchema();
   const { id } = await ctx.params;
   const docId = parseId(id);
   if (!docId) return NextResponse.json({ error: "bad id" }, { status: 400 });
 
-  const doc = getDocument(docId);
+  const doc = await getDocument(docId);
   if (!doc) return NextResponse.json({ error: "not found" }, { status: 404 });
 
-  const row = getDocumentCompliance(docId);
+  const row = await getDocumentCompliance(docId);
   if (!row) {
     return NextResponse.json({
       document_id: docId,

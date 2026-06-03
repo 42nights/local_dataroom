@@ -7,6 +7,7 @@ import {
   LOCAL_EMBED_MODEL,
   LOCAL_EMBED_URL,
 } from "./constants";
+import { tenant } from "./tenant";
 
 export const EMBED_DIM = EMBEDDING_DIM;
 
@@ -61,7 +62,11 @@ async function embedOpenAI(texts: string[]): Promise<number[][]> {
       "content-type": "application/json",
       authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
     },
-    body: JSON.stringify({ model: EMBEDDING_MODEL, input: texts }),
+    body: JSON.stringify({
+      model: EMBEDDING_MODEL,
+      input: texts,
+      ...(tenant.slug ? { user: tenant.slug } : {}),
+    }),
   });
   if (!res.ok) {
     throw new Error(`embeddings ${res.status}: ${(await res.text()).slice(0, 300)}`);

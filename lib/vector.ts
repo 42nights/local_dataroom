@@ -1,5 +1,6 @@
-import { db } from "./db";
-import { embedOne, EMBED_DIM } from "./embeddings";
+import { convex } from "./db";
+import { embedOne } from "./embeddings";
+import { api } from "../convex/_generated/api";
 
 export type SearchHit = {
   chunkId: number;
@@ -10,78 +11,48 @@ export type SearchHit = {
   title: string;
 };
 
-declare global {
-  // eslint-disable-next-line no-var
-  var __dataroom_index: Map<number, Float32Array> | undefined;
-}
+/**
+ * Insert a batch of chunks into Convex in groups of ≤50 (Convex per-call
+ * document-write limits). Returns the assigned numeric IDs.
+ */
+const INSERT_BATCH_SIZE = 50;
 
-function hydrate(): Map<number, Float32Array> {
-  const m = new Map<number, Float32Array>();
-  const rows = db
-    .prepare(
-      "SELECT id, embedding FROM chunks WHERE embedding IS NOT NULL",
-    )
-    .all() as { id: number; embedding: Buffer }[];
-  for (const r of rows) m.set(r.id, bufToVec(r.embedding));
-  return m;
-}
-
-export function getIndex(): Map<number, Float32Array> {
-  if (!globalThis.__dataroom_index) {
-    globalThis.__dataroom_index = hydrate();
+export async function insertChunkBatch(
+  chunks: Array<{
+    documentId: number;
+    chunkIndex: number;
+    text: string;
+    embedding: Float32Array;
+    tokenCount?: number;
+    complianceLabels?: string[];
+    complianceSeverity?: string;
+  }>,
+): Promise<number[]> {
+  const allIds: number[] = [];
+  for (let i = 0; i < chunks.length; i += INSERT_BATCH_SIZE) {
+    const batch = chunks.slice(i, i + INSERT_BATCH_SIZE);
+    const ids = await convex.mutation(api.chunks.insertChunkBatch, {
+      chunks: batch.map((c) => ({
+        document_id: c.documentId,
+        chunk_index: c.chunkIndex,
+        text: c.text,
+        embedding: Array.from(c.embedding),
+        token_count: c.tokenCount,
+        compliance_labels_json: c.complianceLabels
+          ? JSON.stringify(c.complianceLabels)
+          : undefined,
+        compliance_severity: c.complianceSeverity,
+      })),
+    });
+    allIds.push(...ids);
   }
-  return globalThis.__dataroom_index;
+  return allIds;
 }
 
-function bufToVec(b: Buffer): Float32Array {
-  // Copy so the SQLite buffer isn't reused under us.
-  const f = new Float32Array(EMBED_DIM);
-  const view = new Float32Array(b.buffer, b.byteOffset, EMBED_DIM);
-  f.set(view);
-  return f;
-}
-
-function vecToBuf(v: Float32Array): Buffer {
-  return Buffer.from(v.buffer, v.byteOffset, v.byteLength);
-}
-
-export function insertChunk(args: {
-  documentId: number;
-  chunkIndex: number;
-  text: string;
-  embedding: Float32Array;
-  tokenCount?: number;
-  complianceLabels?: string[];
-  complianceSeverity?: string;
-}): number {
-  const info = db
-    .prepare(
-      `INSERT INTO chunks
-       (document_id, chunk_index, text, token_count, embedding,
-        compliance_labels_json, compliance_severity)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(
-      args.documentId,
-      args.chunkIndex,
-      args.text,
-      args.tokenCount ?? null,
-      vecToBuf(args.embedding),
-      args.complianceLabels ? JSON.stringify(args.complianceLabels) : null,
-      args.complianceSeverity ?? null,
-    );
-  const id = Number(info.lastInsertRowid);
-  getIndex().set(id, args.embedding);
-  return id;
-}
-
-export function deleteChunksForDocument(documentId: number) {
-  const ids = db
-    .prepare("SELECT id FROM chunks WHERE document_id = ?")
-    .all(documentId) as { id: number }[];
-  db.prepare("DELETE FROM chunks WHERE document_id = ?").run(documentId);
-  const idx = getIndex();
-  for (const { id } of ids) idx.delete(id);
+export async function deleteChunksForDocument(documentId: number): Promise<void> {
+  await convex.mutation(api.chunks.deleteChunksByDocument, {
+    document_id: documentId,
+  });
 }
 
 export async function search(
@@ -94,73 +65,78 @@ export async function search(
   return searchByVector(qVec, { limit, minScore });
 }
 
-export function searchByVector(
+export async function searchByVector(
   qVec: Float32Array,
   opts: { limit?: number; minScore?: number } = {},
-): SearchHit[] {
+): Promise<SearchHit[]> {
   const limit = opts.limit ?? 8;
   const minScore = opts.minScore ?? 0;
-  const idx = getIndex();
-
-  const scored: { id: number; score: number }[] = [];
-  for (const [id, v] of idx) {
-    let s = 0;
-    for (let i = 0; i < v.length; i++) s += qVec[i] * v[i];
-    if (s >= minScore) scored.push({ id, score: s });
-  }
-  scored.sort((a, b) => b.score - a.score);
-  const top = scored.slice(0, limit);
-  if (top.length === 0) return [];
-
-  const stmt = db.prepare(
-    `SELECT c.id, c.document_id, c.chunk_index, c.text, d.title
-     FROM chunks c JOIN documents d ON d.id = c.document_id
-     WHERE c.id = ?`,
-  );
-  return top.map(({ id, score }) => {
-    const row = stmt.get(id) as {
-      id: number;
+  const hits = await convex.action(api.chunks.searchChunks, {
+    embedding: Array.from(qVec),
+    k: limit,
+  });
+  return hits
+    .filter((h: { score: number }) => h.score >= minScore)
+    .map((h: {
+      numericId: number;
       document_id: number;
       chunk_index: number;
       text: string;
+      score: number;
       title: string;
-    };
-    return {
-      chunkId: row.id,
-      documentId: row.document_id,
-      chunkIndex: row.chunk_index,
-      text: row.text,
-      title: row.title,
-      score,
-    };
-  });
+    }) => ({
+      chunkId: h.numericId,
+      documentId: h.document_id,
+      chunkIndex: h.chunk_index,
+      text: h.text,
+      score: h.score,
+      title: h.title,
+    }));
 }
 
-export function getChunkWithContext(
+/**
+ * Return chunks surrounding a given index (for context expansion).
+ * Used by lib/search.ts to build the context block.
+ */
+export async function getChunkWithContext(
   documentId: number,
   chunkIndex: number,
   before = 1,
   after = 1,
-): Array<{ chunk_index: number; text: string }> {
-  return db
-    .prepare(
-      `SELECT chunk_index, text FROM chunks
-       WHERE document_id = ?
-         AND chunk_index BETWEEN ? AND ?
-       ORDER BY chunk_index`,
-    )
-    .all(documentId, chunkIndex - before, chunkIndex + after) as Array<{
-    chunk_index: number;
-    text: string;
-  }>;
+): Promise<Array<{ chunk_index: number; text: string }>> {
+  const chunks = await convex.query(api.chunks.getChunksByDocumentRange, {
+    document_id: documentId,
+    min_chunk_index: chunkIndex - before,
+    max_chunk_index: chunkIndex + after,
+  });
+  return chunks.map((c: { chunk_index: number; text: string }) => ({
+    chunk_index: c.chunk_index,
+    text: c.text,
+  }));
 }
 
-export function listChunksForDocument(
+export async function listChunksForDocument(
   documentId: number,
-): Array<{ chunk_index: number; text: string }> {
-  return db
-    .prepare(
-      `SELECT chunk_index, text FROM chunks WHERE document_id = ? ORDER BY chunk_index`,
-    )
-    .all(documentId) as Array<{ chunk_index: number; text: string }>;
+): Promise<Array<{ chunk_index: number; text: string }>> {
+  const chunks = await convex.query(api.chunks.getChunksByDocument, {
+    document_id: documentId,
+  });
+  return chunks.map((c: { chunk_index: number; text: string }) => ({
+    chunk_index: c.chunk_index,
+    text: c.text,
+  }));
+}
+
+export async function updateChunkCompliance(args: {
+  documentId: number;
+  chunkIndex: number;
+  labelsJson: string;
+  severity: string;
+}): Promise<void> {
+  await convex.mutation(api.chunks.updateChunkCompliance, {
+    document_id: args.documentId,
+    chunk_index: args.chunkIndex,
+    compliance_labels_json: args.labelsJson,
+    compliance_severity: args.severity,
+  });
 }

@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ensureSchema } from "@/lib/db/ensure";
 import { rescanDocument } from "@/lib/compliance";
 import { audit } from "@/lib/audit";
 
@@ -14,7 +13,6 @@ export async function POST(
   _req: NextRequest,
   ctx: { params: Promise<{ id: string }> },
 ) {
-  ensureSchema();
   const { id } = await ctx.params;
   const docId = parseId(id);
   if (!docId) return NextResponse.json({ error: "bad id" }, { status: 400 });
@@ -22,7 +20,7 @@ export async function POST(
   const result = await rescanDocument(docId);
   if (!result) return NextResponse.json({ error: "not found" }, { status: 404 });
 
-  audit("compliance-rescan", "document", docId, {
+  await audit("compliance-rescan", "document", docId, {
     severity: result.severity,
     labels: result.labels,
   });

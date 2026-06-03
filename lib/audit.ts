@@ -1,25 +1,21 @@
-import { db } from "./db";
+import { convex } from "./db";
+import { api } from "../convex/_generated/api";
 
-export function audit(
+export async function audit(
   action: string,
   targetType: string,
   targetId: string | number,
   metadata?: Record<string, unknown>,
-) {
-  db.prepare(
-    `INSERT INTO audit_log (action, target_type, target_id, metadata_json, ts)
-     VALUES (?, ?, ?, ?, ?)`,
-  ).run(
+): Promise<void> {
+  await convex.mutation(api.audit.insertAudit, {
     action,
-    targetType,
-    String(targetId),
-    metadata ? JSON.stringify(metadata) : null,
-    Date.now(),
-  );
+    target_type: targetType,
+    target_id: String(targetId),
+    metadata_json: metadata ? JSON.stringify(metadata) : undefined,
+    ts: Date.now(),
+  });
 }
 
-export function recentAuditLog(limit = 50) {
-  return db
-    .prepare(`SELECT * FROM audit_log ORDER BY ts DESC LIMIT ?`)
-    .all(limit);
+export async function recentAuditLog(limit = 50) {
+  return convex.query(api.audit.recentAudit, { limit });
 }
