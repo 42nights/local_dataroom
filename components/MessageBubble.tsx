@@ -1,9 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { CitationChip } from "./CitationChip";
 import { InlineMarkdown } from "./InlineMarkdown";
 import { SourcePreviewSheet, type PreviewCitation } from "./SourcePreviewSheet";
+import { CitationSourceCards } from "./CitationSourceCard";
 import { Badge } from "./ui/badge";
 import type { Message } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -43,26 +43,22 @@ export function MessageBubble({ message }: { message: Message }) {
               Searching the data room…
             </div>
           ) : (
-            <div
-              className={cn(
-                "text-sm leading-relaxed whitespace-pre-wrap",
-                isError && "text-red-700",
-              )}
-            >
-              <InlineMarkdown>{message.content}</InlineMarkdown>
+            <>
+              <div
+                className={cn(
+                  "text-sm leading-relaxed whitespace-pre-wrap",
+                  isError && "text-red-700",
+                )}
+              >
+                <InlineMarkdown>{message.content}</InlineMarkdown>
+              </div>
               {citations.length > 0 && (
-                <span className="inline-block ml-1">
-                  {citations.map((c, i) => (
-                    <CitationChip
-                      key={i}
-                      index={i + 1}
-                      title={c.title}
-                      onClick={() => setOpenCitation(c)}
-                    />
-                  ))}
-                </span>
+                <CitationSourceCards
+                  citations={citations}
+                  onOpen={setOpenCitation}
+                />
               )}
-            </div>
+            </>
           )}
 
           {message.confidence &&
