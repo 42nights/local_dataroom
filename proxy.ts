@@ -10,7 +10,10 @@ export function proxy(req: NextRequest) {
   if (
     pathname.startsWith("/unlock") ||
     pathname.startsWith("/_next") ||
-    pathname.startsWith("/favicon")
+    pathname.startsWith("/favicon") ||
+    // Let link unfurlers (iMessage/Slack) fetch the OG preview card without the
+    // passcode — it's a static branded image, no data room content.
+    pathname.startsWith("/opengraph-image")
   ) {
     return NextResponse.next();
   }
