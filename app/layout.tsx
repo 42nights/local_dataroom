@@ -18,7 +18,7 @@ export const metadata: Metadata = {
   title: `${tenant.displayName} Data Room`,
   description: DR_DESC,
   openGraph: {
-    title: `${tenant.displayName} Data Room`,
+    title: "Data Room — 42nights",
     description: DR_DESC,
     url: "https://dataroom-rho.vercel.app",
     siteName: "42nights",
@@ -26,7 +26,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: `${tenant.displayName} Data Room`,
+    title: "Data Room — 42nights",
     description: DR_DESC,
   },
   ...(tenant.logoUrl ? { icons: { icon: tenant.logoUrl } } : {}),
