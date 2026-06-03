@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { CitationChip } from "./CitationChip";
+import { InlineMarkdown } from "./InlineMarkdown";
 import { SourcePreviewSheet, type PreviewCitation } from "./SourcePreviewSheet";
 import { Badge } from "./ui/badge";
 import type { Message } from "@/lib/types";
@@ -48,7 +49,7 @@ export function MessageBubble({ message }: { message: Message }) {
                 isError && "text-red-700",
               )}
             >
-              {message.content}
+              <InlineMarkdown>{message.content}</InlineMarkdown>
               {citations.length > 0 && (
                 <span className="inline-block ml-1">
                   {citations.map((c, i) => (

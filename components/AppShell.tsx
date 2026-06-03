@@ -94,7 +94,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         )}
 
         <div className="mt-auto p-4 border-t border-border text-[11px] text-muted-foreground flex flex-col gap-0.5">
-          <span>Local-only · v0.2</span>
+          <span>Convex-backed · v0.2</span>
           <span className="opacity-50">{BUILT_ON_CREDIT}</span>
         </div>
       </aside>

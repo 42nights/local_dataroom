@@ -12,27 +12,27 @@ export default function HowItWorksPage() {
 
       <h1 className="font-serif text-4xl tracking-tight mt-8">How it works</h1>
       <p className="mt-3 text-muted-foreground">
-        The 42nights data room is a local-only chat-with-your-files tool.
-        Everything runs on your machine — there's no cloud DB and no
-        third-party hosting. This page explains what happens between a
-        question and an answer.
+        The 42nights data room is a chat-with-your-files tool. Documents,
+        chunks, and embeddings live in a Convex deployment; the only other
+        network calls are to OpenAI (embeddings) and Anthropic (generation).
+        This page explains what happens between a question and an answer.
       </p>
 
       <Section title="Pipeline">
         <p>
-          Files dropped into the data room are content-hashed and stored once
-          under <Code>./data/files/</Code>. Re-uploading the same bytes is a
-          no-op. The bytes are parsed into plain markdown, scrubbed for
-          secrets, chunked, and embedded with{" "}
-          <Code>text-embedding-3-small</Code>. Each chunk's embedding is
-          unit-normalized and persisted as a SQLite <Code>BLOB</Code>.
+          Files uploaded to the data room are content-hashed so re-uploading
+          the same bytes is a no-op. The bytes are parsed into plain markdown,
+          scrubbed for secrets, chunked, and embedded with{" "}
+          <Code>text-embedding-3-small</Code> (1536-dimensional). Each chunk
+          and its embedding is persisted to Convex in the{" "}
+          <Code>chunks</Code> table.
         </p>
         <p>
-          On app start, every embedding is hydrated into an in-memory{" "}
-          <Code>Map&lt;chunkId, Float32Array&gt;</Code>. Searching a question
-          embeds it the same way, then dot-products against every chunk —
-          which is exactly cosine similarity when both sides are normalized.
-          At 20 files / ~1k chunks this is a sub-5ms loop.
+          Searching a question embeds it the same way, then runs a Convex
+          vector search (<Code>by_embedding</Code>) over the chunk embeddings —
+          cosine similarity since both sides are unit vectors. The top hits,
+          plus one chunk of context on either side, are pulled back and handed
+          to the model.
         </p>
       </Section>
 
@@ -61,14 +61,14 @@ export default function HowItWorksPage() {
         </p>
       </Section>
 
-      <Section title="Local-only by design">
+      <Section title="Where state lives">
         <p>
-          The only network calls this app makes are to{" "}
-          <Code>api.openai.com</Code> (embeddings) and{" "}
+          Persistent state — documents, chunks, embeddings, threads, and
+          messages — lives in a single Convex deployment, reached server-side
+          with an admin deploy key. Beyond Convex, the only outbound calls are
+          to <Code>api.openai.com</Code> (embeddings) and{" "}
           <Code>api.anthropic.com</Code> (generation). No analytics, no
-          telemetry, no third-party DB. All persistent state lives in{" "}
-          <Code>./data/dataroom.db</Code> and <Code>./data/files/</Code>.
-          Deleting <Code>./data/</Code> resets the app.
+          telemetry.
         </p>
       </Section>
 

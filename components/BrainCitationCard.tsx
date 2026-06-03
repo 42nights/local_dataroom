@@ -1,6 +1,7 @@
 "use client";
 
 import { cn } from "@/lib/utils";
+import { InlineMarkdown } from "./InlineMarkdown";
 
 type Tier = "realtime" | "daily" | "weekly" | "monthly" | string | null;
 
@@ -88,13 +89,13 @@ export function BrainCitationCard({
 
       {quote && (
         <blockquote className="border-l-2 border-border pl-3 text-[12px] text-muted-foreground leading-relaxed italic">
-          {quote}
+          <InlineMarkdown>{quote}</InlineMarkdown>
         </blockquote>
       )}
 
       {whyRelevant && (
         <p className="text-[12px] text-muted-foreground leading-relaxed">
-          {whyRelevant}
+          <InlineMarkdown>{whyRelevant}</InlineMarkdown>
         </p>
       )}
     </div>

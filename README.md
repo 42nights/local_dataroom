@@ -2,13 +2,13 @@
 
 The internal data room the 42nights team runs on — drop in customer contracts, call transcripts, Slack exports, and procurement playbooks, then ask questions and get answers grounded *only* in the corpus, with verbatim citations back to the source.
 
-Local-only by design. No cloud DB, no Convex, no Vercel. One `npm run dev` and the whole app is at `localhost:3000`. State lives in `./data/dataroom.db` and `./data/files/`.
+The deployed app runs on Convex — documents, chunks, embeddings, threads, and messages all live there, and search is a Convex vector query. The only other outbound calls are OpenAI (embeddings) and Anthropic (generation). A local-only build (`LOCAL_MODE`) also exists for zero-cloud-touch runs; it monkey-patches `fetch` to block every non-localhost request.
 
 ![Sources](docs/screenshots/sources.png)
 
 ## What's in the box
 
-- **Hand-rolled RAG.** No `@convex-dev/rag`, no Pinecone, no LanceDB. SQLite for storage, an in-memory `Map<chunkId, Float32Array>` for the index, dot-product cosine because every embedding is unit-normalized. Sub-5ms search at ≤1k chunks.
+- **Hand-rolled RAG.** No `@convex-dev/rag`, no Pinecone, no LanceDB. Chunks and their embeddings are stored in Convex; retrieval is a Convex vector search (`by_embedding`), cosine similarity since every embedding is unit-normalized.
 - **OpenAI embeddings** (`text-embedding-3-small`, 1536d) + **Anthropic Claude Opus 4.7** for generation with tool-use schema.
 - **Citation validator** — every quote the model returns must appear verbatim in the chunk it cites. Invalid citations get dropped on the floor. If a fact-asserting answer ends up with zero valid citations after a stricter retry, we override to *"I couldn't ground that in the data room."*
 - **Answerability gate** in front of the LLM — if top retrieval score is below threshold, return a canned "I don't have that" with **zero tokens spent**.
@@ -20,7 +20,7 @@ Local-only by design. No cloud DB, no Convex, no Vercel. One `npm run dev` and t
 
 - Next.js 16 (App Router, Turbopack), React 19, TypeScript strict, Tailwind 3
 - shadcn-style primitives (button, dialog, dropdown, badge, input, textarea), `sonner` for toasts, `lucide-react` for icons
-- `better-sqlite3` for the DB (a single file at `./data/dataroom.db`)
+- Convex for storage + vector search (`convex` client, admin deploy key server-side)
 - `@anthropic-ai/sdk` for generation, raw `fetch` for OpenAI embeddings
 - `vitest` for tests (30 unit tests covering chunker, scrubber, citations, parsers, vector math, compliance detectors)
 - Inter (body) + Crimson Pro (display) + JetBrains Mono (code)
@@ -342,4 +342,4 @@ See [docs/template-handoff.md](docs/template-handoff.md) — env table, first-60
 
 ---
 
-*v0.2 · local-only · hand-rolled RAG · grounded answers or none*
+*v0.2 · Convex-backed · hand-rolled RAG · grounded answers or none*

@@ -9,6 +9,7 @@ import {
   DialogDescription,
 } from "./ui/dialog";
 import { getChunkPreview } from "@/lib/api-client";
+import { InlineMarkdown } from "./InlineMarkdown";
 
 export type PreviewCitation = {
   sourceId: string;
@@ -65,7 +66,7 @@ export function SourcePreviewSheet({
                 Quoted passage
               </div>
               <blockquote className="border-l-2 border-primary/60 bg-primary/5 px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap">
-                {citation.quote}
+                <InlineMarkdown>{citation.quote}</InlineMarkdown>
               </blockquote>
             </div>
 
@@ -74,7 +75,7 @@ export function SourcePreviewSheet({
                 Why it's relevant
               </div>
               <DialogDescription className="text-sm leading-relaxed text-foreground/80">
-                {citation.whyRelevant}
+                <InlineMarkdown>{citation.whyRelevant}</InlineMarkdown>
               </DialogDescription>
             </div>
 

@@ -29,6 +29,25 @@ export const upsertDocumentCompliance = mutation({
   },
 });
 
+// Remove compliance rows whose document no longer exists. Defensive cleanup for
+// rows orphaned before deleteDocument cascaded; safe to run any time.
+export const deleteOrphanedCompliance = mutation({
+  args: {},
+  handler: async (ctx): Promise<number> => {
+    const docs = await ctx.db.query("documents").collect();
+    const liveIds = new Set(docs.map((d) => d.numericId));
+    const rows = await ctx.db.query("document_compliance").collect();
+    let deleted = 0;
+    for (const row of rows) {
+      if (!liveIds.has(row.document_id)) {
+        await ctx.db.delete(row._id);
+        deleted++;
+      }
+    }
+    return deleted;
+  },
+});
+
 export const getDocumentCompliance = query({
   args: { document_id: v.number() },
   handler: async (ctx, { document_id }) => {
@@ -46,17 +65,21 @@ export const complianceSummaryData = query({
   handler: async (ctx) => {
     const totalDocs = await ctx.db.query("documents").collect();
     const rows = await ctx.db.query("document_compliance").collect();
-    // Join with documents to get titles
+    // Join with documents to get titles, dropping rows that point at a doc that
+    // no longer exists (a delete that didn't cascade) so counts and offenders
+    // never include a dangling "Unknown" row.
     const docMap = new Map(totalDocs.map((d) => [d.numericId, d.title]));
     return {
       total_documents: totalDocs.length,
-      rows: rows.map((r) => ({
-        document_id: r.document_id,
-        labels_json: r.labels_json,
-        highest_severity: r.highest_severity,
-        scanned_at: r.scanned_at,
-        title: docMap.get(r.document_id) ?? "Unknown",
-      })),
+      rows: rows
+        .filter((r) => docMap.has(r.document_id))
+        .map((r) => ({
+          document_id: r.document_id,
+          labels_json: r.labels_json,
+          highest_severity: r.highest_severity,
+          scanned_at: r.scanned_at,
+          title: docMap.get(r.document_id) as string,
+        })),
     };
   },
 });

@@ -122,6 +122,16 @@ export const deleteDocument = mutation({
       .unique();
     if (!doc) return;
     await ctx.db.delete(doc._id);
+    // Cascade: drop the compliance row so it doesn't dangle as an "Unknown"
+    // offender / inflate the scanned count. (Chunks are deleted separately by
+    // the ingest layer via deleteChunksForDocument.)
+    const compliance = await ctx.db
+      .query("document_compliance")
+      .withIndex("by_document", (q) => q.eq("document_id", numericId))
+      .collect();
+    for (const row of compliance) {
+      await ctx.db.delete(row._id);
+    }
   },
 });
 

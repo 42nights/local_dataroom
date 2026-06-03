@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { ComposeBox } from "@/components/ComposeBox";
 import { BrainCitationCard, type BrainCitationData } from "@/components/BrainCitationCard";
+import { InlineMarkdown } from "@/components/InlineMarkdown";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { Loader2, Brain } from "lucide-react";
@@ -215,7 +216,7 @@ export default function BrainPage() {
                       )}
 
                       <div className="text-sm leading-relaxed whitespace-pre-wrap">
-                        {data.answer}
+                        <InlineMarkdown>{data.answer}</InlineMarkdown>
                       </div>
 
                       {data.confidence && data.confidence !== "none" && (

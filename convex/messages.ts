@@ -25,6 +25,26 @@ export const addMessage = mutation({
   },
 });
 
+export const updateAssistantMessage = mutation({
+  args: {
+    numericId: v.number(),
+    content: v.string(),
+    answerable: v.optional(v.number()),
+    confidence: v.optional(v.string()),
+    citations_json: v.optional(v.string()),
+    followups_json: v.optional(v.string()),
+    prompt_version: v.optional(v.string()),
+  },
+  handler: async (ctx, { numericId, ...fields }) => {
+    const msg = await ctx.db
+      .query("messages")
+      .withIndex("by_numeric_id", (q) => q.eq("numericId", numericId))
+      .unique();
+    if (!msg) throw new Error(`message ${numericId} not found`);
+    await ctx.db.patch(msg._id, fields);
+  },
+});
+
 export const getMessages = query({
   args: { thread_id: v.number() },
   handler: async (ctx, { thread_id }) => {

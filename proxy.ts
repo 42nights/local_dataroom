@@ -13,7 +13,13 @@ export function proxy(req: NextRequest) {
     pathname.startsWith("/favicon") ||
     // Let link unfurlers (iMessage/Slack) fetch the OG preview card without the
     // passcode — it's a static branded image, no data room content.
-    pathname.startsWith("/opengraph-image")
+    pathname.startsWith("/opengraph-image") ||
+    // Token/secret-guarded routes carry their own auth (Bearer extension token,
+    // CRON_SECRET, or the dr_auth cookie check inside /api/extension/connect)
+    // and are called by clients that never send the cookie. The cookie gate
+    // would 307 them to /unlock before their own auth runs, so bypass it here.
+    pathname.startsWith("/api/webbrain") ||
+    pathname.startsWith("/api/extension")
   ) {
     return NextResponse.next();
   }
