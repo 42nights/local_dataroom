@@ -49,11 +49,26 @@ export function toWire(r: WebBrainAnswer): WebBrainChatWire {
   };
 }
 
+/**
+ * Builds a retrieval query that is robust to anaphoric follow-ups ("tell me
+ * more about that", "what were the key conclusions?"). Short questions carry no
+ * standalone topic to embed, so we prepend the most recent prior user turn as
+ * the antecedent. Generation still receives the raw question + full history.
+ */
+function retrievalQuery(question: string, history: ChatHistory): string {
+  const wordCount = question.trim().split(/\s+/).length;
+  if (wordCount > 8) return question;
+  const lastUser = [...history].reverse().find((m) => m.role === "user");
+  return lastUser ? `${lastUser.content}\n${question}` : question;
+}
+
 export async function answerWebBrain(
   question: string,
   history: ChatHistory = [],
 ): Promise<WebBrainAnswer> {
-  const hits = await searchWebBrain(question, { limit: RETRIEVAL.limit });
+  const hits = await searchWebBrain(retrievalQuery(question, history), {
+    limit: RETRIEVAL.limit,
+  });
   const today = new Date().toISOString().slice(0, 10);
   const sys = webBrainSystemPrompt(await brainTimeRange(), today);
 

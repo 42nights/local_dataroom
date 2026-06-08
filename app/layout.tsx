@@ -13,12 +13,20 @@ const crimson = Crimson_Pro({
 
 const DR_DESC = `An investor-ready data room — ask questions and get answers sourced to the documents. Powered by ${tenant.displayName}.`;
 
+// Single canonical product name used in the tab title, OG card, and Twitter
+// card. A custom tenant gets "<Name> Data Room"; the default tenant ("Dataroom")
+// falls back to the clean brand so the tab never reads "Dataroom Data Room".
+const PRODUCT_NAME =
+  tenant.displayName && tenant.displayName !== "Dataroom"
+    ? `${tenant.displayName} Data Room`
+    : "42nights Data Room";
+
 export const metadata: Metadata = {
   metadataBase: new URL("https://dataroom-rho.vercel.app"),
-  title: `${tenant.displayName} Data Room`,
+  title: PRODUCT_NAME,
   description: DR_DESC,
   openGraph: {
-    title: "Data Room — 42nights",
+    title: PRODUCT_NAME,
     description: DR_DESC,
     url: "https://dataroom-rho.vercel.app",
     siteName: "42nights",
@@ -26,7 +34,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "Data Room — 42nights",
+    title: PRODUCT_NAME,
     description: DR_DESC,
   },
   ...(tenant.logoUrl ? { icons: { icon: tenant.logoUrl } } : {}),

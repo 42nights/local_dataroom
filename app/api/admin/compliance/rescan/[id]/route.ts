@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { rescanDocument } from "@/lib/compliance";
 import { audit } from "@/lib/audit";
+import { adminAuthorized } from "@/lib/auth/secret";
 
 export const runtime = "nodejs";
 
@@ -10,9 +11,12 @@ function parseId(s: string): number | null {
 }
 
 export async function POST(
-  _req: NextRequest,
+  req: NextRequest,
   ctx: { params: Promise<{ id: string }> },
 ) {
+  if (!adminAuthorized(req)) {
+    return NextResponse.json({ error: "forbidden" }, { status: 403 });
+  }
   const { id } = await ctx.params;
   const docId = parseId(id);
   if (!docId) return NextResponse.json({ error: "bad id" }, { status: 400 });

@@ -89,8 +89,8 @@ export default function BrainPage() {
       });
 
       if (!res.ok) {
-        const err = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(err.error ?? `HTTP ${res.status}`);
+        await res.json().catch(() => ({}));
+        throw new Error("Couldn't search your browsing memory right now.");
       }
 
       const data = (await res.json()) as BrainResponse;
@@ -109,7 +109,8 @@ export default function BrainPage() {
         { role: "assistant", content: data.answer },
       ]);
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Something went wrong";
+      console.error("[brain] chat request failed:", err);
+      const message = "Couldn't search your browsing memory right now.";
       toast.error(message);
       setTurns((prev) =>
         prev.map((t) =>

@@ -33,8 +33,9 @@ export async function POST(req: NextRequest) {
   try {
     return NextResponse.json(toWire(await answerWebBrain(question, history)));
   } catch (err) {
+    console.error("[brain/chat] answerWebBrain failed:", err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : String(err) },
+      { error: "Couldn't search your browsing memory right now." },
       { status: 500 },
     );
   }

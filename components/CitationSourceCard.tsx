@@ -29,7 +29,11 @@ export function CitationSourceCards({ citations, onOpen }: Props) {
       </div>
       <div className="space-y-2">
         {unique.map((c, i) => (
-          <SourceDocCard key={c.documentId ?? i} citation={c} onOpen={onOpen} />
+          <SourceDocCard
+            key={`${c.documentId ?? "doc"}-${c.sourceId}-${i}`}
+            citation={c}
+            onOpen={onOpen}
+          />
         ))}
       </div>
     </div>

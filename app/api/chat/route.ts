@@ -80,15 +80,17 @@ export async function POST(req: NextRequest) {
     });
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : String(err);
+    console.error("[chat] answerQuestion failed:", errMsg);
+    const userFacing = "Something went wrong generating an answer. Please try again.";
     const assistantId = await appendMessage({
       threadId,
       role: "assistant",
-      content: `Error: ${errMsg}`,
+      content: userFacing,
       status: "error",
       errorMessage: errMsg,
     });
     return NextResponse.json(
-      { threadId, assistantMessageId: assistantId, error: errMsg },
+      { threadId, assistantMessageId: assistantId, error: userFacing },
       { status: 500 },
     );
   }

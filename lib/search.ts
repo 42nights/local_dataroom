@@ -2,7 +2,6 @@ import { search, type SearchHit, getChunkWithContext } from "./vector";
 import { RETRIEVAL, MAX_RETRIES } from "./constants";
 import {
   validateCitations,
-  assertsFact,
   type ContextChunk,
   type SubmitAnswer,
 } from "./citations";
@@ -143,7 +142,6 @@ export async function answerFromHits(
   while (
     validated.answerable &&
     validated.citations.length === 0 &&
-    assertsFact(validated.answer) &&
     attempts < MAX_RETRIES
   ) {
     attempts++;
@@ -156,11 +154,7 @@ export async function answerFromHits(
     validated = validateCitations(retry.raw, chunks);
   }
 
-  if (
-    validated.answerable &&
-    validated.citations.length === 0 &&
-    assertsFact(validated.answer)
-  ) {
+  if (validated.answerable && validated.citations.length === 0) {
     validated = {
       ...validated,
       answerable: false,

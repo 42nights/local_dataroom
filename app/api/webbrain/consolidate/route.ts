@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { timingSafeEqual } from "node:crypto";
 import { ensureSchema } from "@/lib/db/ensure";
+import { secretAuthorized } from "@/lib/auth/secret";
 import {
   consolidateTier,
   defaultWindow,
@@ -21,23 +21,8 @@ const TIERS: Tier[] = ["daily", "weekly", "monthly"];
  * Vercel cron uses GET with `?tier=daily`; manual/admin calls can POST a body
  * with an explicit window for backfill.
  */
-function safeEqual(a: string, b: string): boolean {
-  const ab = Buffer.from(a);
-  const bb = Buffer.from(b);
-  return ab.length === bb.length && timingSafeEqual(ab, bb);
-}
-
 function authorized(req: NextRequest): boolean {
-  const secret = process.env.CRON_SECRET;
-  if (!secret) return true;
-  const bearer = (req.headers.get("authorization") ?? "").match(
-    /^Bearer\s+(.+)$/i,
-  )?.[1]?.trim();
-  const header = req.headers.get("x-cron-secret") ?? undefined;
-  return (
-    (!!bearer && safeEqual(bearer, secret)) ||
-    (!!header && safeEqual(header, secret))
-  );
+  return secretAuthorized(req, process.env.CRON_SECRET);
 }
 
 function isTier(t: unknown): t is Tier {

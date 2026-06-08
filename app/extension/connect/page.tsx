@@ -64,7 +64,7 @@ export default function ExtensionConnectPage() {
       <div className="max-w-md w-full">
         <div className="text-center">
           <div className="font-serif text-3xl tracking-tight">
-            Web<span className="text-primary">Brain</span>
+            Web<span className="text-primary"> Brain</span>
           </div>
           <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground mt-1">
             Connect your extension
